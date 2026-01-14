@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>YouTube Thumbnail Downloader</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>tailwind.config={darkMode:"class"}</script>
+</head>
+
+<body class="bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-white">
+
+<div class="flex h-screen">
+
+<!-- SIDEBAR -->
+<aside class="w-72 bg-white dark:bg-slate-800 border-r dark:border-slate-700 flex flex-col">
+  <div class="p-5 font-bold text-lg text-blue-600">Boards</div>
+  <nav id="boardList" class="flex-1 px-3 space-y-2"></nav>
+
+  <div class="p-4">
+    <button id="addBoardBtn" class="w-full bg-blue-600 text-white py-2 rounded">
+      + Add Board
+    </button>
+  </div>
+</aside>
+
+<!-- MAIN -->
+<main class="flex-1 flex flex-col">
+
+<header class="p-4 bg-white dark:bg-slate-800 border-b dark:border-slate-700">
+  Current Board:
+  <span id="currentBoard" class="text-blue-600 font-semibold"></span>
+</header>
+
+<section class="p-8 flex-1 overflow-auto">
+
+<div class="max-w-2xl mx-auto mb-8">
+  <div class="flex">
+    <input id="videoUrl"
+      class="flex-1 p-3 rounded-l border dark:border-slate-600 bg-white dark:bg-slate-800"
+      placeholder="Paste YouTube Video or Live Stream link"/>
+    <button id="fetchBtn"
+      class="bg-blue-600 text-white px-6 rounded-r">
+      Fetch
+    </button>
+  </div>
+</div>
+
+<div id="resultsGrid" class="grid grid-cols-1 md:grid-cols-3 gap-6 hidden">
+
+  <div class="bg-white dark:bg-slate-800 p-4 rounded shadow">
+    <img id="thumbMax" class="rounded mb-3">
+    <p class="font-semibold mb-2">Max Resolution</p>
+    <button onclick="downloadThumb('max')" class="w-full bg-blue-600 py-2 rounded">Download</button>
+  </div>
+
+  <div class="bg-white dark:bg-slate-800 p-4 rounded shadow">
+    <img id="thumbHigh" class="rounded mb-3">
+    <p class="font-semibold mb-2">High Resolution</p>
+    <button onclick="downloadThumb('high')" class="w-full bg-blue-600 py-2 rounded">Download</button>
+  </div>
+
+  <div class="bg-white dark:bg-slate-800 p-4 rounded shadow">
+    <img id="thumbStd" class="rounded mb-3">
+    <p class="font-semibold mb-2">Standard Resolution</p>
+    <button onclick="downloadThumb('std')" class="w-full bg-blue-600 py-2 rounded">Download</button>
+  </div>
+
+</div>
+</section>
+</main>
+</div>
+
+<!-- ADD BOARD MODAL -->
+<div id="boardModal" class="fixed inset-0 bg-black/50 hidden items-center justify-center">
+  <div class="bg-white dark:bg-slate-800 p-6 rounded w-80">
+    <h3 class="font-semibold mb-3">Add Board (Optional)</h3>
+    <input id="boardNameInput" class="w-full p-2 border rounded mb-4 dark:bg-slate-700"
+      placeholder="Board name (optional)"/>
+    <div class="flex justify-end gap-2">
+      <button onclick="closeModal()">Cancel</button>
+      <button onclick="confirmAddBoard()" class="bg-blue-600 text-white px-3 py-1 rounded">Add</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = "http://localhost:5000/api/boards";
+
+let boards = [];
+let activeBoard = null;
+
+const boardList = document.getElementById("boardList");
+const currentBoard = document.getElementById("currentBoard");
+const videoUrl = document.getElementById("videoUrl");
+const resultsGrid = document.getElementById("resultsGrid");
+const thumbMax = document.getElementById("thumbMax");
+const thumbHigh = document.getElementById("thumbHigh");
+const thumbStd = document.getElementById("thumbStd");
+
+const modal = document.getElementById("boardModal");
+const boardNameInput = document.getElementById("boardNameInput");
+
+async function loadBoards() {
+  let res = await fetch(API);
+  boards = await res.json();
+
+  if (!boards.length) {
+    await fetch(API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Default" })
+    });
+    res = await fetch(API);
+    boards = await res.json();
+  }
+
+  activeBoard = boards[0];
+  renderBoards();
+  switchBoard(activeBoard._id);
+}
+
+function renderBoards() {
+  boardList.innerHTML = "";
+  boards.forEach(b => {
+    const div = document.createElement("div");
+    div.className = "px-3 py-2 rounded cursor-pointer " +
+      (b._id === activeBoard._id ? "bg-blue-600 text-white" : "hover:bg-slate-200 dark:hover:bg-slate-700");
+    div.textContent = b.name;
+    div.onclick = () => switchBoard(b._id);
+    boardList.appendChild(div);
+  });
+}
+
+function switchBoard(id) {
+  activeBoard = boards.find(b => b._id === id);
+  currentBoard.textContent = activeBoard.name;
+  if (activeBoard.thumbs) loadThumbs(activeBoard.thumbs);
+}
+
+addBoardBtn.onclick = () => {
+  boardNameInput.value = "";
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+};
+
+function closeModal() {
+  modal.classList.add("hidden");
+}
+
+async function confirmAddBoard() {
+  let name = boardNameInput.value.trim();
+  if (!name) name = "Board " + (boards.length + 1);
+
+  const res = await fetch(API, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name })
+  });
+
+  const board = await res.json();
+  boards.push(board);
+  activeBoard = board;
+  closeModal();
+  renderBoards();
+  switchBoard(board._id);
+}
+
+fetchBtn.onclick = async () => {
+  const id = extract(videoUrl.value.trim());
+  if (!id) return alert("Invalid URL");
+
+  const thumbs = {
+    max:`https://img.youtube.com/vi/${id}/maxresdefault.jpg`,
+    high:`https://img.youtube.com/vi/${id}/hqdefault.jpg`,
+    std:`https://img.youtube.com/vi/${id}/sddefault.jpg`
+  };
+
+  activeBoard.thumbs = thumbs;
+  activeBoard.url = videoUrl.value;
+
+  await fetch(`${API}/${activeBoard._id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(activeBoard)
+  });
+
+  loadThumbs(thumbs);
+};
+
+function extract(url) {
+  const r = /(?:watch\?v=|live\/|shorts\/|youtu\.be\/)([^&?/]+)/;
+  const m = url.match(r);
+  return m ? m[1] : null;
+}
+
+function loadThumbs(t) {
+  thumbMax.src = t.max;
+  thumbHigh.src = t.high;
+  thumbStd.src = t.std;
+  resultsGrid.classList.remove("hidden");
+}
+
+function downloadThumb(type) {
+  fetch(activeBoard.thumbs[type]).then(r=>r.blob()).then(b=>{
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(b);
+    a.download=`${activeBoard.name}-${type}.jpg`;
+    a.click();
+  });
+}
+
+loadBoards();
+</script>
+
+</body>
+</html>
